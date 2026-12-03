@@ -2,18 +2,20 @@
   "schemaVersion": 1,
   "id": "io.github.diegovrocha.omastart",
   "name": "Omastart",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "author": "Diêgo Vieira",
   "license": "MIT",
-  "description": "Configurable per-workspace app launcher with a startup prompt",
-  "kinds": ["bar-widget"],
+  "description": "Configurable per-workspace app launcher with a prompt after login",
+  "kinds": ["service", "bar-widget"],
   "entryPoints": {
-    "barWidget": "Panel.qml"
+    "service": "Service.qml",
+    "barWidget": "BarWidget.qml"
   },
   "barWidget": {
     "displayName": "Omastart",
-    "description": "Launch your configured apps into their workspaces, with a prompt on shell start",
+    "description": "Launch your configured apps into their workspaces, with a prompt after login",
     "category": "Productivity",
-    "allowMultiple": false
+    "allowMultiple": false,
+    "defaultSection": "right"
   }
 }

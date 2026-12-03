@@ -1,8 +1,9 @@
 # Omastart
 
-An Omarchy bar widget that asks, right when the shell starts, whether you
-want to launch your daily work apps — each one landing on its own
-configured workspace, no clicking through window after window.
+An Omarchy bar widget that opens your daily work apps, each one on its own
+configured workspace, no clicking through window after window. After you
+log in it asks once whether to start them, and in the evening it offers to
+close them.
 
 ![Omastart panel](preview.png)
 
@@ -14,26 +15,133 @@ omarchy plugin add https://github.com/diegovrocha/omarchy-omastart.git --enable
 
 ## Usage
 
-Click the lightning bolt icon in the bar (⚡ filled once you have apps
-configured, outline while empty) to open the panel any time. It also opens
-itself automatically once per shell session, right after Omarchy starts.
+Click the lightning bolt in the bar (filled once you have apps, outlined
+while empty), or run `omarchy-shell io.github.diegovrocha.omastart open`.
 
-- **Start work apps** — launches every configured app into its workspace.
-- **Add an app** — inside a workspace block, fill in a **Name** (just a
-  label) and a **Command** (a real shell command) and press **+**.
+- The panel greets you by the time of day and shows what is already open:
+  ● open, ○ not open, per app and per workspace.
+- The main button opens **what isn't open yet** ("Open the 2 missing").
+  In the evening, with apps open, it offers **End the day** instead, which
+  closes the routine's windows after asking (each app may still ask to save).
+- A workspace row opens just that workspace; an app row opens that app,
+  even if it's already open, for a second window.
+- **+ Add app** searches the installed apps (the ones Omarchy's menu lists):
+  pick one and it's added with its name, command and window class.
+  "Type the command by hand" takes any command instead.
+- **+ New workspace** picks a number, a name and, optionally, the monitor the
+  workspace belongs on.
+- Move workspaces and apps with the arrows on their rows. The list follows
+  Hyprland's workspace numbers, so moving a workspace swaps numbers with its
+  neighbour.
+- Removing an app or a workspace, and ending the day, always ask first.
 
-  ![Adding an app to a workspace](docs/add-app.png)
+The panel is keyboard-driven, like Omarchy's own panels:
 
-- **Remove an app or workspace** — the ✕ next to each row.
-- **Add a workspace** — the field and button at the bottom of the panel.
+| Key | Does |
+|---|---|
+| `j` `k` / arrows | move |
+| `Enter` / `Space` | run the button, expand a workspace, or open an app |
+| `l` / `h` | expand / collapse a workspace |
+| `o` | open the current workspace's apps |
+| `e` | edit the workspace or app |
+| `a` | add an app to the current workspace |
+| `n` | new workspace |
+| `q` | end the day |
+| `x` / `Delete` | remove (asks first) |
+| `Ctrl+j` `Ctrl+k` | move the app or workspace down / up |
+| `Tab` | next panel in the bar |
+| `Esc` | close (or cancel a form) |
 
-State is saved to `~/.local/state/omarchy/settings/omastart.json` and
-survives plugin updates.
+### Starting
+
+Apps start one at a time, half a second apart, so login doesn't choke. The
+bolt pulses and counts while they start, shows ✓ when they're done, and a
+notification says what happened.
+
+Each app opens on its workspace of the monitor the workspace names, or of
+the focused monitor: workspace 1 is the first in the bar, whatever number
+Hyprland gives it underneath.
+
+An app that hands its launch to an instance that's already running (a web
+app opening in an open Chromium, VS Code, an Electron app in the tray)
+creates its window on whatever workspace you're on. Omastart watches for
+each app's first window and moves it to its workspace, and moves a
+workspace to its monitor once it has a window. This works for apps whose
+window class it knows: their own **Window class**, the class their desktop
+entry declares, or a guess from the command (the program's name, or a web
+app's Chromium class). Find a class with `hyprctl clients`.
+
+### After login
+
+Once per boot, a few seconds after you log in, a notification asks
+**Start your work day?** (or the greeting for the time) with **Start**,
+**Edit** and **Not today**. The **at login** switch at the top of the panel
+turns it off and on. Restarting the shell never asks again in the same boot.
+
+## Options
+
+The panel keeps only what you use every day. The rest lives in the widget's
+entry in `~/.config/omarchy/shell.json`, the same place the clock keeps its
+format:
+
+```json
+{
+  "id": "io.github.diegovrocha.omastart",
+  "atLogin": "ask",
+  "days": ["mon", "tue", "wed", "thu", "fri"],
+  "askUntil": "12:00",
+  "oneAtATime": true,
+  "intervalMs": 500,
+  "afterStart": 3,
+  "showCount": false
+}
+```
+
+| Option | Does |
+|---|---|
+| `atLogin` | `"ask"`, `"start"` (open without asking) or `"off"`; the panel's switch sets `"ask"` or `"off"` |
+| `days` | only these days (`sun` … `sat`); all when left out |
+| `askUntil` | after this time, login does nothing |
+| `oneAtATime` / `intervalMs` | start apps one by one, this far apart (default on, 500 ms) |
+| `afterStart` | the workspace to go to when they're done; left out, you stay where you are |
+| `showCount` | show "4/6" (open / total) next to the bolt |
+
+## Scripting
+
+```sh
+omarchy-shell io.github.diegovrocha.omastart open             # also: close, toggle
+omarchy-shell io.github.diegovrocha.omastart launch           # open what isn't open
+omarchy-shell io.github.diegovrocha.omastart launchWorkspace 4
+omarchy-shell io.github.diegovrocha.omastart endDay           # close the routine's windows
+omarchy-shell io.github.diegovrocha.omastart prompt           # show the login prompt now
+```
+
+## The routine file
+
+Workspaces and apps are saved to `~/.local/state/omarchy/settings/omastart.json`
+and survive plugin updates. Files from 1.0 and 1.1 load as they are.
+
+```json
+{
+  "version": 2,
+  "workspaces": [
+    { "id": 4, "label": "Comms", "monitor": "eDP-1", "apps": [
+      { "name": "WhatsApp", "cmd": "omarchy-launch-webapp https://web.whatsapp.com/" },
+      { "name": "Slack", "cmd": "slack", "class": "Slack" }
+    ] }
+  ]
+}
+```
+
+Workspace numbers go from 1 to 99. 1 to 10 are the workspaces the bar shows:
+Omarchy gives every monitor its own 1-10, which Hyprland numbers in a block
+of ten per monitor (the laptop panel 1-10, the next monitor 11-20, and so
+on), so workspace 3 opens on the third workspace of the monitor it names, or
+of the focused monitor, the way Super + 3 does. Higher numbers are taken as
+Hyprland's own. If the file isn't valid JSON, the panel says so and leaves
+it alone rather than overwriting it.
 
 ### Command examples
-
-The **Command** field takes anything you'd normally run in a terminal to
-open the app. A few examples:
 
 | App | Command |
 |---|---|
@@ -43,43 +151,12 @@ open the app. A few examples:
 | Herdr | `omarchy-launch-terminal-herdr` |
 | An app needing a specific GTK theme | `env GTK_THEME=Adwaita:light dbeaver` |
 
-## Dependencies
-
-None beyond Omarchy/Hyprland itself. Launching uses `hyprctl dispatch`
-(built into Hyprland) — no extra packages to install. Whatever you put in
-a workspace's **Command** field needs to already be installed, same as
-running it in a terminal.
-
-## Known limitation: single-instance apps
-
-Hyprland's `[workspace N silent]` exec tag only attaches to the process
-`hyprctl dispatch exec` actually spawns. For an app that reuses an already
-running instance instead of starting a new one — a browser opening a
-`--app=` webapp window in an already-open Chromium, VS Code or DBeaver
-handing the request to their existing instance over IPC, an Electron app
-that stayed alive in the tray after its window was closed — the real
-window is created by that pre-existing process, not the one Hyprland just
-tagged, so the window lands on whatever workspace you're currently on
-instead of the one you configured.
-
-Omastart can't fix this from inside the plugin: the exec tag is a
-Hyprland mechanism, and there's no signal telling the launcher an
-invocation was silently handed off to an existing instance. If you hit
-this for one of your apps, pin it with a persistent window rule keyed on
-window class instead, e.g. in `~/.config/hypr/hyprland.lua`:
-
-```lua
-o.window("code", { workspace = "3 silent" })
-```
-
-Find the class with `hyprctl clients` while the app is open.
-
 ## Language
 
-The panel's text follows the machine's configured language
-(`Qt.locale()`), not whatever language you happen to be using elsewhere —
-currently ships with `pt_BR` and an English default/fallback for every
-other locale. See `Strings.js` to add more.
+The panel follows the language picked under Setup > Region > Language,
+live. It ships English and Brazilian Portuguese in `i18n/`; add a language
+by dropping in another `<code>.json` with the same keys (anything missing
+falls back to English).
 
 ## Remove
 
@@ -87,12 +164,22 @@ other locale. See `Strings.js` to add more.
 omarchy plugin remove io.github.diegovrocha.omastart
 ```
 
-Your saved workspaces/apps stay at
-`~/.local/state/omarchy/settings/omastart.json` — delete that file too if
-you want a clean slate.
+Your routine stays in `~/.local/state/omarchy/settings/omastart.json`;
+delete that file too if you want a clean slate.
 
 ## Development
 
 ```sh
 omarchy plugin validate .
+node --test tests/*.test.js
+omarchy-restart-shell   # load your edits
 ```
+
+- `Service.qml` runs once per shell: what happens after login, IPC, and the
+  launcher every monitor's icon follows.
+- `BarWidget.qml` is the icon and panel, one copy per monitor.
+- `Launcher.qml` starts apps, places their windows and ends the day;
+  `AppIndex.qml` knows the installed apps and their window classes.
+- `ConfigStore.qml` shares the routine file; `EntrySettings.qml` reads the
+  options from `shell.json` for the service.
+- `Model.js` holds the data logic and is what the tests cover.
