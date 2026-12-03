@@ -10,7 +10,10 @@ var LIMITS = {
   cmd: 1000,
   cls: 120,
   minId: 1,
-  maxId: 99
+  maxId: 99,
+  // An app's minimum width beside another window, in pixels.
+  minWidth: 200,
+  maxWidth: 8000
 }
 
 var SCHEMA_VERSION = 2
@@ -64,9 +67,18 @@ function normalizeApp(raw) {
   var app = { name: name, cmd: cmd }
   var cls = cleanString(raw["class"], LIMITS.cls)
   if (cls !== "") app["class"] = cls
+  var minWidth = appMinWidth(raw.minWidth)
+  if (minWidth) app.minWidth = minWidth
   return app
 }
 
+// An app's minimum width in pixels, or 0 for none or a value out of range.
+function appMinWidth(value) {
+  var n = typeof value === "number" ? value : (typeof value === "string" && /^\s*\d+\s*$/.test(value) ? parseInt(value, 10) : NaN)
+  if (!isFinite(n)) return 0
+  n = Math.round(n)
+  return n >= LIMITS.minWidth && n <= LIMITS.maxWidth ? n : 0
+}
 
 // Any parsed JSON value -> a valid config. Workspaces are sorted by number,
 // duplicates are merged into the first, and invalid entries are dropped.
@@ -210,6 +222,11 @@ function saveApp(config, originalWorkspaceId, originalIndex, targetWorkspaceId, 
   var next = cloneConfig(config)
   var source = originalIndex >= 0 ? findWorkspace(next, originalWorkspaceId) : null
   var editing = !!source && originalIndex < source.apps.length
+  // The editor doesn't show every field (minWidth lives in the file), so an
+  // edit keeps what it doesn't set.
+  if (editing && fields.minWidth === undefined && source.apps[originalIndex].minWidth) {
+    app.minWidth = source.apps[originalIndex].minWidth
+  }
 
   if (editing && target === originalWorkspaceId) {
     source.apps[originalIndex] = app
@@ -487,6 +504,16 @@ function hyprlandWorkspace(number, block) {
   return b * SLOTS + id
 }
 
+// The routine workspace a Hyprland workspace is, in whichever monitor's block
+// it sits (44 is the routine's 4 on a monitor whose block is 4), or null.
+// A routine number above 10 is Hyprland's own id, so it is matched first.
+function routineWorkspaceFor(config, workspace) {
+  var n = hyprlandId(workspace)
+  if (!n || !config || !Array.isArray(config.workspaces)) return null
+  var exact = n > SLOTS ? findWorkspace(config, n) : null
+  return exact || findWorkspace(config, (n - 1) % SLOTS + 1)
+}
+
 // The plan with each job moved to the Hyprland workspace it opens on, and
 // Hyprland workspace -> monitor for the workspaces that name one. blockFor
 // gives the block of a monitor by connector, or of the focused monitor for "".
@@ -548,6 +575,90 @@ function focusWorkspaceArg(workspace) {
   return id ? 'hl.dsp.focus({ workspace = "' + id + '" })' : ""
 }
 
+function swapWindowsArg(address, other) {
+  var a = hexAddress(address)
+  var b = hexAddress(other)
+  if (a === "" || b === "" || a === b) return ""
+  return 'hl.dsp.window.swap({ window = "address:' + a + '", with = "address:' + b + '" })'
+}
+
+function resizeWindowArg(address, width, height) {
+  var a = hexAddress(address)
+  var w = Math.round(Number(width))
+  var h = Math.round(Number(height))
+  if (a === "" || !isFinite(w) || !isFinite(h) || w < 1 || h < 1) return ""
+  return 'hl.dsp.window.resize({ x = ' + w + ', y = ' + h + ', window = "address:' + a + '" })'
+}
+
+// The windows Hyprland tiles on one workspace, from `hyprctl -j clients`, as
+// [{ address, cls, x, y, width, height }]: shown, not floating, not fullscreen.
+function tiledWindows(clients, workspaceName) {
+  var out = []
+  var list = Array.isArray(clients) ? clients : []
+  for (var i = 0; i < list.length; i++) {
+    var c = list[i]
+    if (!c || !c.workspace || String(c.workspace.name) !== String(workspaceName)) continue
+    if (c.floating || c.hidden || c.mapped === false || c.fullscreen) continue
+    var at = Array.isArray(c.at) ? c.at : []
+    var size = Array.isArray(c.size) ? c.size : []
+    var address = hexAddress(c.address)
+    if (address === "" || at.length < 2 || size.length < 2) continue
+    out.push({ address: address, cls: String(c["class"] || ""), x: at[0], y: at[1], width: size[0], height: size[1] })
+  }
+  return out
+}
+
+// How to put a tiled workspace's windows in the routine's order and give an
+// app its minimum width. Places are read left to right, then top to bottom;
+// a swap trades two windows' places, and each place keeps its size, which is
+// why the width comes after the order. rankOf(cls) is the app's position in
+// the routine, or -1 for a window the routine doesn't have: those keep their
+// place, and the routine's apps are sorted among the places they hold.
+// minWidthOf(cls) is the app's minWidth, or 0.
+// Returns { swaps: [[address, address]], resize: { address, width, height } or null }.
+function arrangePlan(windows, rankOf, minWidthOf) {
+  var places = (windows || []).slice().sort(function(a, b) { return a.x - b.x || a.y - b.y })
+  var plan = { swaps: [], resize: null }
+  if (places.length < 2) return plan
+
+  var ranked = places.map(function(w, i) {
+    var r = rankOf(w.cls)
+    return { w: w, place: i, rank: typeof r === "number" && r >= 0 ? r : -1 }
+  })
+  var inOrder = ranked.filter(function(e) { return e.rank >= 0 })
+    .sort(function(a, b) { return a.rank - b.rank || a.place - b.place })
+  var next = 0
+  var wanted = ranked.map(function(e) { return e.rank >= 0 ? inOrder[next++].w.address : e.w.address })
+
+  var current = places.map(function(w) { return w.address })
+  for (var i = 0; i < current.length; i++) {
+    if (current[i] === wanted[i]) continue
+    var j = current.indexOf(wanted[i])
+    plan.swaps.push([current[i], wanted[i]])
+    current[j] = current[i]
+    current[i] = wanted[i]
+  }
+
+  // Width only for two windows side by side: resizing the right one moves the
+  // split the wrong way, so it's done by resizing the left one.
+  var left = places[0]
+  var right = places[1]
+  if (places.length !== 2 || left.y !== right.y || left.height !== right.height) return plan
+  var clsOf = {}
+  for (var k = 0; k < places.length; k++) clsOf[places[k].address] = places[k].cls
+  var total = left.width + right.width
+  var leftMin = minWidthOf(clsOf[current[0]]) || 0
+  var rightMin = minWidthOf(clsOf[current[1]]) || 0
+  // The left window's new width: wider for its own minimum, or narrower to
+  // leave the right one its minimum. The other window keeps at least
+  // LIMITS.minWidth either way.
+  var width = left.width
+  if (leftMin > left.width) width = Math.min(leftMin, total - LIMITS.minWidth)
+  else if (rightMin > right.width) width = Math.max(total - rightMin, LIMITS.minWidth)
+  if (width !== left.width) plan.resize = { address: current[0], width: width, height: left.height }
+  return plan
+}
+
 // Fills %1..%9 in a translated string. Unlike String.arg it tolerates a
 // placeholder a language leaves out (a plural "one" form without the count).
 function fill(template) {
@@ -584,6 +695,7 @@ if (typeof module !== "undefined") {
     cleanString: cleanString,
     workspaceId: workspaceId,
     normalizeApp: normalizeApp,
+    appMinWidth: appMinWidth,
     normalize: normalize,
     parseConfig: parseConfig,
     serializeConfig: serializeConfig,
@@ -623,6 +735,7 @@ if (typeof module !== "undefined") {
     parseMonitorBlocks: parseMonitorBlocks,
     blockOfId: blockOfId,
     hyprlandWorkspace: hyprlandWorkspace,
+    routineWorkspaceFor: routineWorkspaceFor,
     placePlan: placePlan,
     hexAddress: hexAddress,
     parseOpenWindow: parseOpenWindow,
@@ -630,6 +743,10 @@ if (typeof module !== "undefined") {
     closeWindowArg: closeWindowArg,
     moveWorkspaceArg: moveWorkspaceArg,
     focusWorkspaceArg: focusWorkspaceArg,
+    swapWindowsArg: swapWindowsArg,
+    resizeWindowArg: resizeWindowArg,
+    tiledWindows: tiledWindows,
+    arrangePlan: arrangePlan,
     fill: fill,
     luaQuote: luaQuote,
     dispatchArg: dispatchArg

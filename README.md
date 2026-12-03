@@ -71,6 +71,17 @@ window class it knows: their own **Window class**, the class their desktop
 entry declares, or a guess from the command (the program's name, or a web
 app's Chromium class). Find a class with `hyprctl clients`.
 
+### Order on screen
+
+Hyprland puts every new window on the right (or below), so an app you
+reopen lands after the others. On the routine's workspaces in tiling mode,
+Omastart keeps its apps in the routine's order: left to right, then top to
+bottom. When one of them opens or moves in, it swaps them back into place.
+Windows that aren't in the routine keep the place you gave them. An app can
+also ask for a minimum width beside another window with `minWidth` in the
+routine file, so WhatsApp keeps room for contact names. Scrolling and
+floating workspaces are left alone.
+
 ### After login
 
 Once per boot, a few seconds after you log in, a notification asks
@@ -126,7 +137,7 @@ and survive plugin updates. Files from 1.0 and 1.1 load as they are.
   "version": 2,
   "workspaces": [
     { "id": 4, "label": "Comms", "monitor": "eDP-1", "apps": [
-      { "name": "WhatsApp", "cmd": "omarchy-launch-webapp https://web.whatsapp.com/" },
+      { "name": "WhatsApp", "cmd": "omarchy-launch-webapp https://web.whatsapp.com/", "minWidth": 1116 },
       { "name": "Slack", "cmd": "slack", "class": "Slack" }
     ] }
   ]
@@ -140,6 +151,10 @@ on), so workspace 3 opens on the third workspace of the monitor it names, or
 of the focused monitor, the way Super + 3 does. Higher numbers are taken as
 Hyprland's own. If the file isn't valid JSON, the panel says so and leaves
 it alone rather than overwriting it.
+
+`minWidth` (pixels, 200 to 8000) is the narrowest an app gets when it shares
+a tiled workspace with one other window side by side. The panel doesn't
+show it, and keeps it when you edit the app.
 
 ### Command examples
 

@@ -36,7 +36,13 @@ Item {
 
   EntrySettings { id: entry; pluginId: root.pluginId }
 
-  Launcher { id: engine; catalog: strings }
+  Launcher {
+    id: engine
+    catalog: strings
+    // One per shell: the bar's copies only count what's open.
+    arrange: true
+    routine: store.config
+  }
 
   FileView {
     path: "/proc/sys/kernel/random/boot_id"

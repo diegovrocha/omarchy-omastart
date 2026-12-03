@@ -45,7 +45,15 @@ Item {
 
   // The window list fills in once something asks for it; don't rely on
   // another part of the shell having done so.
-  Component.onCompleted: Hyprland.refreshToplevels()
+  Component.onCompleted: {
+    Hyprland.refreshToplevels()
+    // The routine may have been set before arrange was: its change handler
+    // then skipped the first pass.
+    if (root.arrange) {
+      root.arrangeAll = true
+      arrangeTimer.restart()
+    }
+  }
 
   // The command of the installed app a window belongs to, found the way
   // Omarchy's dock does it, so a window whose class differs from what its
@@ -341,6 +349,144 @@ Item {
       if (name) out.push({ address: String(list[k].address || ""), name: name })
     }
     return out
+  }
+
+  // --- Keeping the routine's order on screen.
+  //
+  // Hyprland puts every new window on the right (or below), so an app that
+  // opens late, or is reopened, lands after the others whatever the routine
+  // says. When a routine app's window opens or moves to a workspace, this puts
+  // that workspace's tiled windows in the routine's order (left to right, then
+  // top to bottom) and gives an app its minWidth beside another window. Only
+  // the service's launcher does it, so one shell arranges once.
+  property bool arrange: false
+  property var routine: null
+  property var arrangePending: ({})
+  // Every routine workspace, on the next pass: after the routine loads or
+  // changes (an app moved up in the panel), so the screen follows it.
+  property bool arrangeAll: false
+
+  onRoutineChanged: {
+    if (!root.arrange) return
+    root.arrangeAll = true
+    arrangeTimer.restart()
+  }
+
+  // Lowercased class or "cmd:<command>" -> { rank, minWidth } for each app of
+  // the routine, rank being its place in the whole routine.
+  function routineIndex() {
+    var index = ({})
+    var config = root.routine
+    if (!config || !config.workspaces) return index
+    var rank = 0
+    for (var i = 0; i < config.workspaces.length; i++) {
+      var apps = config.workspaces[i].apps
+      for (var j = 0; j < apps.length; j++, rank++) {
+        var info = { rank: rank, minWidth: apps[j].minWidth || 0 }
+        var cls = appIndex.classFor(apps[j]).toLowerCase()
+        if (cls !== "" && !index[cls]) index[cls] = info
+        if (!index["cmd:" + apps[j].cmd]) index["cmd:" + apps[j].cmd] = info
+      }
+    }
+    return index
+  }
+
+  function routineInfo(index, cls) {
+    return index[String(cls).toLowerCase()] || index["cmd:" + root.entryCommandFor(cls)] || null
+  }
+
+  function classOfAddress(address) {
+    var want = Model.hexAddress(address)
+    var list = Hyprland.toplevels ? Hyprland.toplevels.values : []
+    for (var i = 0; i < list.length; i++) {
+      if (Model.hexAddress(list[i].address) === want) return root.appIdOf(list[i])
+    }
+    return ""
+  }
+
+  // Only the routine's workspaces are arranged: windows opened by hand on
+  // any other keep the place Hyprland gave them.
+  function arrangeSoon(workspace, cls) {
+    if (!workspace || !cls || !Model.routineWorkspaceFor(root.routine, workspace)) return
+    if (!root.routineInfo(root.routineIndex(), cls)) return
+    var next = ({})
+    for (var k in root.arrangePending) next[k] = true
+    next[String(workspace)] = true
+    root.arrangePending = next
+    arrangeTimer.restart()
+  }
+
+  Connections {
+    target: Hyprland
+    enabled: root.arrange
+    function onRawEvent(event) {
+      if (!event) return
+      var name = String(event.name)
+      var parts = String(event.data).split(",")
+      // openwindow: address,workspace,class,title
+      if (name === "openwindow" && parts.length >= 3) root.arrangeSoon(parts[1], parts[2])
+      // movewindowv2: address,workspace id,workspace name
+      else if (name === "movewindowv2" && parts.length >= 3) root.arrangeSoon(parts[2], root.classOfAddress(parts[0]))
+    }
+  }
+
+  // Lets the layout settle (and a launch's next windows arrive) first.
+  Timer {
+    id: arrangeTimer
+    interval: 700
+    onTriggered: if (!arrangeQuery.running) arrangeQuery.running = true
+  }
+
+  Process {
+    id: arrangeQuery
+    command: ["sh", "-c", "hyprctl -j clients; printf '\\036'; hyprctl -j workspaces"]
+    stdout: StdioCollector {
+      onStreamFinished: root.arrangeWith(text)
+    }
+  }
+
+  function arrangeWith(output) {
+    var pending = root.arrangePending
+    var all = root.arrangeAll
+    root.arrangePending = ({})
+    root.arrangeAll = false
+    var halves = String(output).split("\u001e")
+    var clients = []
+    var workspaces = []
+    try {
+      clients = JSON.parse(halves[0])
+      workspaces = JSON.parse(halves[1] || "[]")
+    } catch (e) {
+      return
+    }
+    if (all) {
+      for (var w = 0; w < workspaces.length; w++) {
+        var wsName = String(workspaces[w].name)
+        if (Model.routineWorkspaceFor(root.routine, wsName)) pending[wsName] = true
+      }
+    }
+    var index = root.routineIndex()
+    var rankOf = function(cls) { var info = root.routineInfo(index, cls); return info ? info.rank : -1 }
+    var minWidthOf = function(cls) { var info = root.routineInfo(index, cls); return info ? info.minWidth : 0 }
+    for (var name in pending) {
+      // Swaps and widths are dwindle's; other layouts are left as they are.
+      var layout = ""
+      for (var i = 0; i < workspaces.length; i++) {
+        if (String(workspaces[i].name) === name) layout = String(workspaces[i].tiledLayout || "")
+      }
+      if (layout !== "dwindle" || !Model.routineWorkspaceFor(root.routine, name)) continue
+      var plan = Model.arrangePlan(Model.tiledWindows(clients, name), rankOf, minWidthOf)
+      for (var s = 0; s < plan.swaps.length; s++) {
+        var swap = Model.swapWindowsArg(plan.swaps[s][0], plan.swaps[s][1])
+        if (swap !== "") Hyprland.dispatch(swap)
+      }
+      if (plan.resize) {
+        var resize = Model.resizeWindowArg(plan.resize.address, plan.resize.width, plan.resize.height)
+        if (resize !== "") Hyprland.dispatch(resize)
+      }
+    }
+    // Something asked while this ran: go again.
+    if (root.arrangeAll || Object.keys(root.arrangePending).length > 0) arrangeTimer.restart()
   }
 
   // Closes the routine's windows. Each app may still ask to save first.

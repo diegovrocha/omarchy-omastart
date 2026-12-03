@@ -284,6 +284,97 @@ test("placePlan sends each job to its monitor's block", () => {
   assert.equal(Model.focusWorkspaceArg(100), 'hl.dsp.focus({ workspace = "100" })')
 })
 
+test("minWidth is kept in range and survives an edit from the panel", () => {
+  assert.equal(Model.appMinWidth(1116), 1116)
+  assert.equal(Model.appMinWidth("900"), 900)
+  assert.equal(Model.appMinWidth(50), 0)
+  assert.equal(Model.appMinWidth(99999), 0)
+  assert.equal(Model.appMinWidth("wide"), 0)
+  const config = Model.normalize({ workspaces: [{ id: 4, apps: [
+    { name: "WhatsApp", cmd: "omarchy-launch-webapp https://web.whatsapp.com/", minWidth: 1116 },
+    { name: "Teams", cmd: "teams", minWidth: 10 }
+  ] }] })
+  assert.equal(config.workspaces[0].apps[0].minWidth, 1116)
+  assert.equal(config.workspaces[0].apps[1].minWidth, undefined)
+  // The editor has no minWidth field: renaming keeps it.
+  const edited = Model.saveApp(config, 4, 0, 4, { name: "Zap", cmd: "omarchy-launch-webapp https://web.whatsapp.com/" })
+  assert.equal(edited.config.workspaces[0].apps[0].name, "Zap")
+  assert.equal(edited.config.workspaces[0].apps[0].minWidth, 1116)
+})
+
+test("tiledWindows keeps the shown, tiled windows of one workspace", () => {
+  const clients = [
+    { address: "0xa", class: "zap", workspace: { name: "44" }, at: [965, 32], size: [949, 1042], floating: false, hidden: false, mapped: true, fullscreen: 0 },
+    { address: "0xb", class: "teams", workspace: { name: "44" }, at: [6, 32], size: [949, 1042], floating: false, hidden: false, mapped: true, fullscreen: 0 },
+    { address: "0xc", class: "float", workspace: { name: "44" }, at: [100, 100], size: [400, 300], floating: true, hidden: false, mapped: true, fullscreen: 0 },
+    { address: "0xd", class: "other", workspace: { name: "41" }, at: [6, 32], size: [1908, 1042], floating: false, hidden: false, mapped: true, fullscreen: 0 }
+  ]
+  assert.deepEqual(Model.tiledWindows(clients, "44").map(w => w.address), ["0xa", "0xb"])
+  assert.deepEqual(Model.tiledWindows(clients, 41).map(w => w.cls), ["other"])
+  assert.deepEqual(Model.tiledWindows("nope", "44"), [])
+})
+
+test("arrangePlan puts the routine's apps in order, then gives one its width", () => {
+  const rank = { zap: 0, teams: 1 }
+  const minWidth = { zap: 1116 }
+  const rankOf = (cls) => cls in rank ? rank[cls] : -1
+  const minWidthOf = (cls) => minWidth[cls] || 0
+  const teams = { address: "0xb", cls: "teams", x: 6, y: 32, width: 949, height: 1042 }
+  const zap = { address: "0xa", cls: "zap", x: 965, y: 32, width: 949, height: 1042 }
+
+  // WhatsApp reopened, so Hyprland put it on the right: swap, then widen the
+  // left place, where WhatsApp now is.
+  let plan = Model.arrangePlan([zap, teams], rankOf, minWidthOf)
+  assert.deepEqual(plan.swaps, [["0xb", "0xa"]])
+  assert.deepEqual(plan.resize, { address: "0xa", width: 1116, height: 1042 })
+  assert.equal(Model.swapWindowsArg(plan.swaps[0][0], plan.swaps[0][1]),
+    'hl.dsp.window.swap({ window = "address:0xb", with = "address:0xa" })')
+  assert.equal(Model.resizeWindowArg("0xa", 1116, 1042),
+    'hl.dsp.window.resize({ x = 1116, y = 1042, window = "address:0xa" })')
+
+  // Already in order and wide enough: nothing to do.
+  plan = Model.arrangePlan([{ ...zap, x: 6, width: 1116 }, { ...teams, x: 1132, width: 782 }], rankOf, minWidthOf)
+  assert.deepEqual(plan, { swaps: [], resize: null })
+
+  // The app with a minimum on the right: the left one gives way.
+  plan = Model.arrangePlan([{ ...teams, cls: "zap2" }, { ...zap, cls: "teams2" }],
+    (cls) => ({ zap2: 0, teams2: 1 })[cls], (cls) => cls === "teams2" ? 1200 : 0)
+  assert.deepEqual(plan.swaps, [])
+  assert.deepEqual(plan.resize, { address: "0xb", width: 698, height: 1042 })
+
+  // Windows the routine doesn't have keep their place; the routine's apps
+  // are sorted among the places they hold.
+  const term = { address: "0xc", cls: "foot", x: 6, y: 32, width: 949, height: 1042 }
+  assert.deepEqual(Model.arrangePlan([term, zap], rankOf, () => 0), { swaps: [], resize: null })
+  plan = Model.arrangePlan([
+    { ...teams, width: 600 }, { ...term, x: 612, width: 600 }, { ...zap, x: 1218, width: 696 }
+  ], rankOf, () => 0)
+  assert.deepEqual(plan.swaps, [["0xb", "0xa"]])
+  // None of them in the routine: leave the workspace alone.
+  assert.deepEqual(Model.arrangePlan([term, { ...term, address: "0xd", x: 965 }], () => -1, () => 0), { swaps: [], resize: null })
+
+  // Three windows: order only, read left to right, then top to bottom.
+  const a = { address: "0x1", cls: "c", x: 6, y: 32, width: 949, height: 1042 }
+  const b = { address: "0x2", cls: "a", x: 965, y: 32, width: 949, height: 517 }
+  const c = { address: "0x3", cls: "b", x: 965, y: 557, width: 949, height: 517 }
+  plan = Model.arrangePlan([c, a, b], (cls) => ({ a: 0, b: 1, c: 2 })[cls], () => 5000)
+  assert.deepEqual(plan.swaps, [["0x1", "0x2"], ["0x1", "0x3"]])
+  assert.equal(plan.resize, null)
+})
+
+test("routineWorkspaceFor finds the routine workspace in any monitor's block", () => {
+  const config = Model.normalize({ workspaces: [
+    { id: 4, label: "Comms", apps: [{ name: "WhatsApp", cmd: "zap" }] },
+    { id: 14, label: "Own id", apps: [{ name: "X", cmd: "x" }] }
+  ] })
+  assert.equal(Model.routineWorkspaceFor(config, "44").label, "Comms")
+  assert.equal(Model.routineWorkspaceFor(config, 4).label, "Comms")
+  assert.equal(Model.routineWorkspaceFor(config, "14").label, "Own id")
+  assert.equal(Model.routineWorkspaceFor(config, "49"), null)
+  assert.equal(Model.routineWorkspaceFor(config, "special:magic"), null)
+  assert.equal(Model.routineWorkspaceFor(null, "44"), null)
+})
+
 test("greetings fit the panel's title line", () => {
   // The hero title is one line beside the at-login switch: about 24
   // characters of the monospace title font before it's cut off.
