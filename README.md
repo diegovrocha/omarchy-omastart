@@ -5,7 +5,7 @@ configured workspace, no clicking through window after window. After you
 log in it asks once whether to start them, and in the evening it offers to
 close them.
 
-![Omastart panel](preview.png)
+![Omastart starting a routine: the panel opens three apps on their workspaces, and a reopened terminal snaps back to its place on the left](docs/demo.gif)
 
 ## Install
 
@@ -17,10 +17,16 @@ omarchy plugin add https://github.com/diegovrocha/omarchy-omastart.git --enable
 
 Click the lightning bolt in the bar (filled once you have apps, outlined
 while empty), or run `omarchy-shell io.github.diegovrocha.omastart open`.
+It shows ✓ for a moment once the routine is open.
+
+![The bolt in the bar, and the check it shows once the routine is open](docs/bar-icon.png)
+
+![The Omastart panel: five workspaces, five of six apps open](preview.png)
 
 - The panel greets you by the time of day and shows what is already open:
   ● open, ○ not open, per app and per workspace.
-- The main button opens **what isn't open yet** ("Open the 2 missing").
+- The main button opens **what isn't open yet** ("Start work apps" when
+  nothing is, "Open the 2 missing" when some are).
   In the evening, with apps open, it offers **End the day** instead, which
   closes the routine's windows after asking (each app may still ask to save).
 - A workspace row opens just that workspace; an app row opens that app,
@@ -28,6 +34,9 @@ while empty), or run `omarchy-shell io.github.diegovrocha.omastart open`.
 - **+ Add app** searches the installed apps (the ones Omarchy's menu lists):
   pick one and it's added with its name, command and window class.
   "Type the command by hand" takes any command instead.
+
+  ![Adding an app by searching the installed ones](docs/add-app.png)
+
 - **+ New workspace** picks a number, a name and, optionally, the monitor the
   workspace belongs on.
 - Move workspaces and apps with the arrows on their rows. The list follows
@@ -81,6 +90,8 @@ Windows that aren't in the routine keep the place you gave them. An app can
 also ask for a minimum width beside another window with `minWidth` in the
 routine file, so WhatsApp keeps room for contact names. Scrolling and
 floating workspaces are left alone.
+
+![A terminal that comes first in the routine is reopened, lands on the right, and moves back to the left at its minimum width](docs/order.gif)
 
 ### After login
 
